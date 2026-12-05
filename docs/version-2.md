@@ -187,3 +187,42 @@ Fixed before merging: saved addresses typed before the map lookup no longer coun
 | Matching | Moving an offer on runs on the driver's phone every 15 seconds, only while SANAD is open there, and a technician who closes the app stays online. | A Cloud Function or scheduled job on `orders`, and clearing `isOnline` on disconnect. |
 | Performance | Every driver's phone listens to all online technicians, whose location changes every 4 seconds during a job, so the app redraws that often. | Keep only the technician ids in the app state. |
 | Rules script | `npm run check:rules` sends dates as text, so check 26 (`createdAt is timestamp`) would fail on the Rules API. The 32 checks were run in the emulator instead. | Send a timestamp for `createdAt`, or keep using the emulator. |
+
+# After Version 2 User Testing (2 December 2026)
+
+Ten people tested Version 2 on a phone on 2 December 2026. All found SANAD useful and easy to use, and said the earlier fixes made it more usable. Two suggestions were built in app version 0.6.0. Unit tests: `__tests__/afterTesting.test.ts`.
+
+| Suggestion | Where | How to check |
+|---|---|---|
+| Reject button for technicians, so a driver does not wait 2 minutes for each technician who cannot come | `rejectJob` in `providerJobs.ts`, `ProviderRepo.reject`, `useProviderJobs.reject`, `ProviderJobsView`, `ProviderJobView`, `nextOffer` and `stillAvailable` in `matching.ts`, the offer check in `AppContext`, rules | Two registered technicians online. The order is offered to the nearer one; they tap **Reject** and confirm. In Firestore `offeredTo` becomes null and `declinedBy` lists them; within a second the driver's phone offers it to the other one. The first technician never sees it again. If both reject, Track Order says the technicians nearby cannot take it. On one phone (Provider Mode test), a rejected job goes to the demo technician. |
+| Car insurance: the driver adds their policy, and the benefits apply only once it is verified | `models/insurance.ts`, `InsuranceView` (Profile > Car Insurance), `ReviewOrderView`, `placeOrder`, `InsuranceWatcher`, `scripts/verify-insurance.ts`, rules | Profile > Car Insurance: enter company, policy number and expiry, **Send for Verification**. The status is Pending and Review Order prices bookings as before. Verify it (`npm run verify:insurance -- --phone <number> --approve --key <key>`, or **Mark as Verified** on a phone without Firebase): a notification says it is verified, and Review Order shows a tow as **Covered by** the insurer (0 QAR) and an oil change 15% off. The technician's job shows the insurer and policy number. |
+
+**Demo insurance plan** (SANAD is not connected to insurers yet): emergency help (towing, lockout, Unsure), battery jump start, flat tire fix and tire change are covered in full; every other service is 15% off before VAT. A policy that is pending, not verified or expired gives no benefit.
+
+**How verification is protected.** The driver's profile (`users/{uid}.insurance`) holds the policy and its status. The app can only send a policy as `pending`. Any other write must keep the insurance exactly as it is, so a driver cannot mark their own policy verified, and an old copy on the phone cannot turn a verified policy back to pending unless the details changed. Only an admin (the service account in `scripts/verify-insurance.ts`) sets `verified` or `rejected`. The order stores the policy used (`insurance`, and `payment.method: 'insurance'` when covered in full) so the technician knows who pays; the driver cannot change either after placing the order.
+
+## Rules checks for these changes
+
+Added to `scripts/check-rules.ts` as checks 33 to 45. **Not run yet:** the Firestore emulator could not be downloaded in the environment where this was written, and `npm run check:rules` needs a key with the Firebase Rules Admin role. Publish the updated `firebase/firestore.rules` and run them (emulator or `check:rules`) before relying on these features.
+
+| # | Simulation | Location | Auth UID | Body (fields changed) | Expected |
+|---|---|---|---|---|---|
+| 33 | update | `users/custA` | `custA` | `insurance` (status `pending`) | Allowed |
+| 34 | update | `users/custA` | `custA` | `insurance` (status `verified`) | Denied |
+| 35 | update | `users/custA` with a pending policy | `custA` | same policy, status `verified` | Denied |
+| 36 | update | `users/custA` with a verified policy | `custA` | `name` only | Allowed |
+| 37 | update | `users/custA` with a not-verified policy | `custA` | same details, status `pending` | Allowed |
+| 38 | update | `users/custA` with a verified policy | `custA` | same details, status `pending` | Denied |
+| 39 | update | `users/custA` with a verified policy | `custA` | new policy number, status `pending` | Allowed |
+| 40 | update | `orders/o1` (offered to provA) | `provA` | `offeredTo: null`, `offeredAt: null`, `offeredBefore: ["provA"]`, `declinedBy: ["provA"]` | Allowed |
+| 41 | update | `orders/o1` | `provB` | the same with provB | Denied |
+| 42 | update | `orders/o1` | `provA` | reject and `status: "cancelled"` | Denied |
+| 43 | update | `orders/o1` | `provA` | reject with `declinedBy: []` | Denied |
+| 44 | update | `orders/o1` after 3 (accepted) | `provA` | reject | Denied |
+| 45 | update | `orders/o1` with `declinedBy: ["provB"]` | `custA` | `declinedBy: []` | Denied |
+
+## Checked so far (5 December 2026)
+
+- Type check passes, and all 215 unit tests pass (199 before, 16 new).
+- Web build in a phone-sized browser, with the map services answered by sample data: Car Insurance form errors, Pending, the Pending banner on Review Order (tow priced 252 QAR as before), **Mark as Verified**, then Review Order showing the tow **Covered by** the insurer at 0.00 QAR and the order placed at 0.00 QAR; Provider Mode test on one phone with **Accept Job** and **Reject** on the request and on the job screen.
+- Not checked yet: tapping **Reject** (the web build cannot show the confirmation, so it needs a phone), the two-technician reject on phones, `npm run verify:insurance` against Firestore, and the 13 rules checks above.

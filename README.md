@@ -1,10 +1,10 @@
-# SANAD (Sprint 5: Version 2)
+# SANAD (Sprint 6: Version 2)
 
 React Native app for **SANAD**, an on-demand car services app for drivers in Qatar, built for 67-443 Mobile Applications (CMU-Q).
 
 Team Sanad: Nasser Al-Ejail (nejail), Hassan Al-Qassabi (haq), Mohammed Al-Marri (mrmarri)
 
-The screens follow the revised high-fidelity Figma file. Sprint 4 added real SMS sign-in with Firebase Authentication, which runs in a development build. Sprint 5 adds Version 2 (app version 0.5.0), the changes from the Sprint 5 user tests, described below.
+The screens follow the revised high-fidelity Figma file. Sprint 4 added real SMS sign-in with Firebase Authentication, which runs in a development build. Sprint 5 adds Version 2 (app version 0.5.0), the changes from the Sprint 5 user tests, described below. Version 0.6.0 adds two changes from the Version 2 user testing on 2 December 2026: a **Reject** button for technicians and **car insurance**.
 
 ## Run it
 
@@ -25,6 +25,21 @@ npm run seed:services -- --dry-run   # preview the Firestore service catalogue (
 npm run typecheck   # TypeScript strict mode
 npx expo start --web  # browser preview (maps, secure store, haptics, Firebase are stubbed)
 ```
+
+## After Version 2 user testing (2 December 2026, app version 0.6.0)
+
+Ten people tested Version 2 on a phone on 2 December 2026. They found the app useful and easy to use, and asked for two things:
+
+- **Reject button for technicians.** In Provider Mode a technician can now **Reject** a job offered to them (on the New requests list or the job screen). The order goes to the next nearest technician straight away instead of after 2 minutes, and it is never offered to that technician again (`declinedBy` on the order). If every technician nearby rejected it, Track Order says so and it goes to the next technician who comes online. On one phone (Provider Mode test), the demo technician takes a rejected job.
+- **Car insurance.** Profile > **Car Insurance**: the driver adds their insurance company, policy number and expiry date and sends it **for verification**. Nothing changes while it is pending or if it is not verified. Once SANAD verifies it, Review Order applies the demo plan automatically: emergency help (towing, lockout, Unsure), battery jump start, flat tire fix and tire change are **covered in full** (nothing to pay), and every other service is **15% off** before VAT. The driver can switch it off for one booking, and the technician sees the insurer and policy on the job. In the development build only an admin can verify a policy (`npm run verify:insurance`, the security rules stop the app from doing it); on a phone without Firebase the Car Insurance screen has **Demo only** buttons. SANAD is not connected to real insurers: the plan is an example.
+
+```bash
+npm run verify:insurance -- --phone 50123456 --key ~/sanad-key.json             # show a driver's policy (admin)
+npm run verify:insurance -- --phone 50123456 --approve --key ~/sanad-key.json   # verified: benefits apply
+npm run verify:insurance -- --phone 50123456 --decline --note "Policy not found" --key ~/sanad-key.json
+```
+
+Before using either in the development build, publish the updated `firebase/firestore.rules`. Details and the 13 new rules checks: [docs/version-2.md](docs/version-2.md#after-version-2-user-testing-2-december-2026).
 
 ## Version 2 (after Sprint 5 user testing)
 
