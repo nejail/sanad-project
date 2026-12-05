@@ -15,7 +15,7 @@ import { useAccount, useApp } from './AppContext';
  *    as a test on one phone with this account's own orders that were sent to Provider Mode.
  */
 export function useProviderJobs() {
-  const { uid, dataSource, acceptOrderOnDevice, setOrderStatus } = useApp();
+  const { uid, dataSource, acceptOrderOnDevice, rejectOrderOnDevice, setOrderStatus } = useApp();
   const account = useAccount();
   const repo = useMemo(() => (dataSource === 'firestore' ? new ProviderRepo(getFirestoreApi()) : null), [dataSource]);
 
@@ -88,6 +88,22 @@ export function useProviderJobs() {
     }
   }
 
+  /**
+   * Rejects a job offered to this technician, so the driver does not wait 2 minutes for them: it goes
+   * to the next nearest technician (on one phone, to the demo technician). Throws with a readable message.
+   */
+  async function reject(order: Order): Promise<void> {
+    if (source === 'device') {
+      rejectOrderOnDevice(order.id, deviceProfile.id);
+      return;
+    }
+    try {
+      await repo!.reject(order, activeProfile.id);
+    } catch (e) {
+      throw new Error(providerMessage(e));
+    }
+  }
+
   /** Moves an accepted job to its next status. */
   async function advance(order: Order, to: OrderStatus): Promise<void> {
     if (source === 'device') {
@@ -126,6 +142,7 @@ export function useProviderJobs() {
     mine,
     error,
     accept,
+    reject,
     advance,
     find,
     setOnline,

@@ -9,7 +9,9 @@ import { distanceKm, etaMinutes, formatQAR } from '../../models/pricing';
 import {
   STATUS_STEPS, interpolate, isSimulated, providerProgress, providerStart, showsDemoBadge, simulatedStatus, simulationOffset, statusIndex, trackingTitle,
 } from '../../models/tracking';
+import { paymentText } from '../../models/insurance';
 import { OrderStatus } from '../../models/types';
+import { allDeclined, eligibleProviders } from '../../services/matching';
 import { ScreenProps } from '../../navigation/types';
 import { QATAR_EMERGENCY, callNumber, openWhatsApp } from '../../services/contact';
 import { notify } from '../../services/notifications';
@@ -33,7 +35,7 @@ const timeLabel = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('en-
  */
 export default function TrackOrderView({ navigation, route }: ScreenProps<'TrackOrder'>) {
   const { orders } = useAccount();
-  const { setOrderStatus, providerTestMode, dataSource } = useApp();
+  const { setOrderStatus, providerTestMode, dataSource, onlineProviders, uid } = useApp();
   const order = orders.find((o) => o.id === route.params.orderId);
   const finished = order?.status === 'done' || order?.status === 'cancelled';
   const simulated = order ? isSimulated(order) : true;
@@ -176,6 +178,13 @@ export default function TrackOrderView({ navigation, route }: ScreenProps<'Track
             <Text style={font.small}>
               Your request was sent to technicians nearby. This screen and a notification will tell you as soon as one accepts.
             </Text>
+            {order.declinedBy?.length ? (
+              <Text style={[font.small, { color: colors.price }]} testID="declined-note">
+                {allDeclined(order, eligibleProviders(onlineProviders, order.serviceId, uid))
+                  ? 'The technicians nearby cannot take it right now. It goes to the next technician who comes online.'
+                  : 'A technician nearby could not take it, so it went straight to the next nearest one.'}
+              </Text>
+            ) : null}
             {!simulated && providerTestMode ? (
               <Text style={[font.small, { color: colors.price }]}>Testing on one phone: open Profile, then Provider Mode, to accept it.</Text>
             ) : null}
@@ -218,7 +227,7 @@ export default function TrackOrderView({ navigation, route }: ScreenProps<'Track
       )}
 
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-        <Text style={font.small}>Order #{order.id} · {formatQAR(order.quote.total)} · {order.payment === 'cash' ? 'Cash' : 'Card'}</Text>
+        <Text style={font.small}>Order #{order.id} · {formatQAR(order.quote.total)} · {paymentText(order)}</Text>
         {status === 'done' ? <Badge label="Done" tone="success" /> : null}
       </View>
       {status === 'done' ? <RateTechnicianCard order={order} /> : null}

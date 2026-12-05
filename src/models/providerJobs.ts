@@ -61,6 +61,20 @@ export function advanceJob(order: Order, to: OrderStatus, at: string): Order {
   return withStatus(order, to, at);
 }
 
+/**
+ * The fields a technician writes to reject a job offered to them (added after the 2 December testing,
+ * so the driver does not wait 2 minutes for each technician who cannot take it). The order is offered
+ * to nobody for a moment, then the driver's phone offers it to the next nearest technician; the one
+ * who rejected it is added to declinedBy and never offered it again.
+ */
+export function rejectJob(order: Order, technicianId: string): Pick<Order, 'offeredBefore' | 'declinedBy'> & { offeredTo: null; offeredAt: null } {
+  if (order.status !== 'confirmed' || order.provider.id) throw new Error('This job has already been taken.');
+  if (order.offeredTo && order.offeredTo !== technicianId) throw new Error('This job is no longer offered to you.');
+  // Exactly the old list plus this technician: the security rules check it that way.
+  const add = (list: string[] | undefined) => [...(list ?? []), technicianId];
+  return { offeredTo: null, offeredAt: null, offeredBefore: add(order.offeredBefore), declinedBy: add(order.declinedBy) };
+}
+
 /** Jobs a technician can take: waiting for acceptance and for a service they offer, oldest first. */
 export function openJobsFor(orders: Order[], services?: ServiceId[]): Order[] {
   return orders

@@ -29,6 +29,7 @@ export type RootStackParamList = {
   TrackOrder: { orderId: string };
   MyAddresses: undefined;
   AddAddress: undefined;
+  Insurance: undefined;
   FeasibilityTests: undefined;
   // Provider Mode (technician side)
   ProviderJobs: undefined;

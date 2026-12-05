@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Banner, Card, IconTile, LinkText, OptionRow, PriceSummary, PrimaryButton, Radio, Row, Screen, SectionLabel } from '../../components/ui';
 import { SERVICE_PLACE_KIND, fetchRoute } from '../../api/osm';
 import { orderTitle } from '../../models/catalog';
 import { frequentGarages, roadKm, usedGarageLabel } from '../../models/garages';
+import { INSURANCE_DISCOUNT_RATE, applyInsurance, insuranceActive, insuranceBenefit } from '../../models/insurance';
 import { pinnedCoords } from '../../models/location';
 import { buildQuote, distanceKm as straightKm, isFirstWashFree } from '../../models/pricing';
 import { PlaceRef } from '../../models/types';
@@ -20,7 +21,7 @@ import { colors, font } from '../../theme';
  */
 export default function ReviewOrderView({ navigation }: ScreenProps<'ReviewOrder'>) {
   const { draft, updateDraft, placeOrder } = useApp();
-  const { cars, orders } = useAccount();
+  const { cars, orders, user } = useAccount();
   const firstWashFree = draft.serviceId === 'carwash' && isFirstWashFree(orders);
   const [promo, setPromo] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,10 +78,17 @@ export default function ReviewOrderView({ navigation }: ScreenProps<'ReviewOrder
     setRouting(false);
   }
 
-  const quote = useMemo(
-    () => buildQuote({ serviceId, optionId, addOnIds: draft.addOnIds, litres: draft.litres, distanceKm: draft.distanceKm, firstWashFree }),
-    [serviceId, optionId, draft.addOnIds, draft.litres, draft.distanceKm, firstWashFree],
-  );
+  // Car insurance (after the 2 December testing): applies only once SANAD has verified the policy.
+  const insurance = user.insurance;
+  const insured = insuranceActive(insurance);
+  const useInsurance = insured && draft.useInsurance !== false;
+  const benefit = insuranceBenefit(serviceId, optionId);
+  const covered = useInsurance && benefit === 'covered';
+
+  const quote = useMemo(() => {
+    const base = buildQuote({ serviceId, optionId, addOnIds: draft.addOnIds, litres: draft.litres, distanceKm: draft.distanceKm, firstWashFree });
+    return useInsurance ? applyInsurance(base, serviceId, optionId, insurance) : base;
+  }, [serviceId, optionId, draft.addOnIds, draft.litres, draft.distanceKm, firstWashFree, useInsurance, insurance]);
   const when = draft.schedule?.kind === 'later' ? `${draft.schedule.date} · ${draft.schedule.time}` : 'Now (ASAP)';
 
   const place = () => {
@@ -164,10 +172,44 @@ export default function ReviewOrderView({ navigation }: ScreenProps<'ReviewOrder
         </>
       ) : null}
 
+      <SectionLabel>Insurance</SectionLabel>
+      {insured && insurance ? (
+        <Card style={styles.row} testID="insurance-benefit">
+          <IconTile name="shield-checkmark-outline" color={colors.success} />
+          <View style={{ flex: 1 }}>
+            <Text style={[font.h3, { fontSize: 15 }]} numberOfLines={1}>{insurance.company}</Text>
+            <Text style={font.small}>
+              Verified · {benefit === 'covered' ? 'covered in full, nothing to pay for this service.' : `${Math.round(INSURANCE_DISCOUNT_RATE * 100)}% off this booking.`}
+            </Text>
+          </View>
+          <Switch
+            value={useInsurance}
+            onValueChange={(on) => updateDraft({ useInsurance: on })}
+            trackColor={{ true: colors.success, false: colors.border }}
+            accessibilityLabel="Use my insurance"
+            testID="use-insurance"
+          />
+        </Card>
+      ) : insurance?.status === 'pending' ? (
+        <Banner icon="time-outline" text={`Your ${insurance.company} policy is waiting for verification, so this booking is priced without it. Your benefits start once it is verified.`} />
+      ) : insurance?.status === 'rejected' ? (
+        <Banner tone="danger" text="Your insurance was not verified. Check it in Profile, then Car Insurance." />
+      ) : insurance ? (
+        <Banner tone="danger" text={`Your ${insurance.company} policy expired on ${insurance.expiry}. Update it in Profile, then Car Insurance.`} />
+      ) : (
+        <LinkText prefix="Have car insurance? " label="Add it for covered services and discounts" onPress={() => navigation.navigate('Insurance')} />
+      )}
+
       <PriceSummary quote={quote} totalLabel={towing && draft.distanceKm != null ? 'Estimated total' : undefined} />
       <SectionLabel>Payment</SectionLabel>
-      <OptionRow icon="cash-outline" title="Cash on Service" subtitle="Pay when the technician arrives" selected={draft.payment === 'cash'} onPress={() => updateDraft({ payment: 'cash' })} />
-      <OptionRow icon="card-outline" title="Card Payment" subtitle="Coming soon" selected={false} disabled onPress={() => undefined} />
+      {covered && insurance ? (
+        <OptionRow icon="shield-checkmark-outline" title={`Covered by ${insurance.company}`} subtitle="Nothing to pay. The technician bills your insurer." selected onPress={() => undefined} testID="payment-insurance" />
+      ) : (
+        <>
+          <OptionRow icon="cash-outline" title="Cash on Service" subtitle="Pay when the technician arrives" selected={draft.payment === 'cash'} onPress={() => updateDraft({ payment: 'cash' })} />
+          <OptionRow icon="card-outline" title="Card Payment" subtitle="Coming soon" selected={false} disabled onPress={() => undefined} />
+        </>
+      )}
       <View style={styles.promo}>
         <Ionicons name="pricetag-outline" size={16} color={colors.muted} />
         <TextInput value={promo} onChangeText={setPromo} placeholder="Promo Code (Optional)" placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text }} autoCapitalize="characters" />

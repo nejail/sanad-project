@@ -10,7 +10,7 @@
  * same job at once, the second write is refused and they are told the job was taken.
  */
 import { COLLECTIONS, OrderDoc, ProviderDoc, orderFromDoc, providerToOrderDoc } from '../models/firestore';
-import { ProviderProfile, acceptJob, advanceJob } from '../models/providerJobs';
+import { ProviderProfile, acceptJob, advanceJob, rejectJob } from '../models/providerJobs';
 import { Order, OrderStatus, ServiceId } from '../models/types';
 import { FirestoreApi, toCoords, toIso } from './firestoreRepo';
 
@@ -104,6 +104,19 @@ export class ProviderRepo {
       },
     }]);
     return accepted;
+  }
+
+  /**
+   * Rejects a job offered to this technician: it is offered to nobody until the driver's phone sends
+   * it to the next nearest technician, and this technician is never offered it again (declinedBy).
+   */
+  async reject(order: Order, uid: string, at = new Date().toISOString()): Promise<void> {
+    const fields = rejectJob(order, uid);
+    await this.api.commit([{
+      kind: 'update',
+      path: this.orderPath(order.id),
+      data: { ...fields, updatedAt: this.api.timestamp(at) },
+    }]);
   }
 
   /** Moves an accepted job one step along (on the way, arrived, done) and records when. */

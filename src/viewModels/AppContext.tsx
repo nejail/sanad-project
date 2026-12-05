@@ -8,7 +8,8 @@ import { Address, BookingDraft, Car, Order, OrderStatus, Provider, ServiceId } f
 import { getPhoneAuth, isVerifiedNumber } from '../services/auth';
 import { CatalogSource, loadCatalog } from '../services/catalogRepo';
 import { FirestoreRepo, RemoteAccount, firestoreMessage, getFirestoreApi, sameRemote } from '../services/firestoreRepo';
-import { MatchProvider, dispatchFor, eligibleProviders, listenOnlineProviders, needsNewOffer, nextOffer, rankByRoad } from '../services/matching';
+import { MatchProvider, dispatchFor, eligibleProviders, listenOnlineProviders, needsNewOffer, nextOffer, rankByRoad, stillAvailable } from '../services/matching';
+import { Insurance, InsuranceInput, applyInsurance, orderInsurance, reviewInsurance, submitInsurance } from '../models/insurance';
 import { DriverOrderUpdate, OrdersRepo } from '../services/ordersRepo';
 import { PHOTO_UPLOAD_FAILED, uploadOrderPhoto } from '../services/photoUpload';
 import { watchPushToken } from '../services/push';
@@ -326,14 +327,20 @@ function useAppModel() {
   }, [ordersRepo]);
 
   // A waiting order moves to the next nearest technician when the one it was offered to does not accept
-  // within 2 minutes or goes offline (V2 feature 8). Checked every 15 seconds while the app is open.
+  // within 2 minutes, goes offline, or taps Reject (V2 feature 8, Reject added after the 2 December
+  // testing). Checked every 15 seconds while the app is open, and straight away after a Reject.
+  const checkOffers = useRef<() => void>(() => undefined);
   useEffect(() => {
-    if (!ordersRepo || !isFirebaseUid(authUid) || state.status !== 'signedIn') return;
+    if (!ordersRepo || !isFirebaseUid(authUid) || state.status !== 'signedIn') {
+      checkOffers.current = () => undefined;
+      return;
+    }
     const check = () => {
       const online = new Set(onlineRef.current.map((p) => p.id));
       for (const o of accountRef.current?.orders ?? []) {
         if (!remoteOrders.current.has(o.id) || offering.current.has(o.id) || !needsNewOffer(o, online)) continue;
-        const eligible = eligibleProviders(onlineRef.current, o.serviceId, authUid);
+        // Never offered again to a technician who rejected it.
+        const eligible = stillAvailable(eligibleProviders(onlineRef.current, o.serviceId, authUid), o);
         if (!eligible.some((p) => p.id !== o.offeredTo)) continue; // nobody else to offer it to
         offering.current.add(o.id);
         rankByRoad(eligible, o.address.coords)
@@ -348,10 +355,21 @@ function useAppModel() {
           .finally(() => offering.current.delete(o.id));
       }
     };
+    checkOffers.current = check;
     check();
     const t = setInterval(check, 15000);
     return () => clearInterval(t);
   }, [ordersRepo, authUid, state.status, onlineProviders, patchOrder, updateRemoteOrder]);
+
+  // A technician rejected a job: the order comes back from Firestore with no offeredTo, so offer it
+  // to the next nearest technician now instead of at the next 15-second check.
+  const unoffered = (state.account?.orders ?? [])
+    .filter((o) => o.dispatch === 'provider' && o.status === 'confirmed' && !o.provider.id && !o.offeredTo && o.declinedBy?.length)
+    .map((o) => `${o.id}:${o.declinedBy!.length}`)
+    .join(',');
+  useEffect(() => {
+    if (unoffered) checkOffers.current();
+  }, [unoffered]);
 
   // Ask for a push token once signed in (after Home has asked for notification permission).
   useEffect(() => {
@@ -501,17 +519,13 @@ function useAppModel() {
     const base = d.providerBase ? { id: d.providerBase.id, name: d.providerBase.name, coords: d.providerBase.coords, phone: d.providerBase.phone } : undefined;
     // The prototype technician (simulated); with Provider Mode the real technician's details are added when they accept.
     const provider: Provider = dispatchMode === 'simulated'
-      ? {
-        name: 'Ahmed Al-Mansouri',
-        rating: 4.9,
-        vehicle: d.serviceId === 'emergency' ? 'Flatbed tow truck' : 'Toyota Hilux service van',
-        vehiclePlate: d.serviceId === 'emergency' ? '48213' : '61570',
-        verified: false, // not a real technician, so no Verified badge
-        phone: d.providerBase?.phone ?? '+97455550123',
-        base,
-        etaMin: d.providerBase?.etaMin,
-      }
+      ? demoTechnician(d.serviceId, base, d.providerBase?.etaMin, d.providerBase?.phone)
       : { name: 'Waiting for a technician', rating: 0, vehicle: '', phone: '', base, etaMin: d.providerBase?.etaMin };
+    // A verified insurance policy covers roadside help and discounts the rest (after the 2 December testing).
+    // A policy that is still waiting for verification changes nothing.
+    const baseQuote = buildQuote({ serviceId: d.serviceId, optionId: d.optionId, addOnIds: d.addOnIds, litres: d.litres, distanceKm: d.distanceKm, firstWashFree: promoApplied });
+    const insurance = orderInsurance(d.serviceId, d.optionId, a.user.insurance, d.useInsurance !== false);
+    const quote = insurance ? applyInsurance(baseQuote, d.serviceId, d.optionId, a.user.insurance) : baseQuote;
     const order: Order = {
       id: nextOrderId(a.orders, toFirestore ? userId : null),
       serviceId: d.serviceId,
@@ -521,9 +535,10 @@ function useAppModel() {
       carLabel: car ? `${car.model} · ${car.plate}` : 'Car',
       address: d.address,
       schedule: d.schedule ?? { kind: 'asap' },
-      quote: buildQuote({ serviceId: d.serviceId, optionId: d.optionId, addOnIds: d.addOnIds, litres: d.litres, distanceKm: d.distanceKm, firstWashFree: promoApplied }),
+      quote,
       promoApplied,
-      payment: d.payment,
+      payment: insurance?.benefit === 'covered' ? 'insurance' : d.payment,
+      insurance,
       notes: d.notes,
       photoUri: d.photoUri,
       status: 'confirmed',
@@ -580,7 +595,8 @@ function useAppModel() {
     // Simulated orders are moved along by this phone, so their status is saved to Firestore from here.
     // Orders sent to technicians are moved by the technician; the phone never writes those steps.
     const current = accountRef.current?.orders.find((o) => o.id === id);
-    if (current && current.status !== status && (current.dispatch ?? 'simulated') !== 'provider') {
+    // An order rejected in Provider Mode on this phone is finished by the demo technician on the phone only.
+    if (current && current.status !== status && (current.dispatch ?? 'simulated') !== 'provider' && !current.declinedBy?.length) {
       updateRemoteOrder(id, { status, statusHistory: withStatus(current, status, at).statusHistory });
     }
     dispatch({
@@ -608,6 +624,53 @@ function useAppModel() {
           o.id === id && o.status === 'confirmed' ? { ...withStatus(o, 'accepted', at), acceptedAt: at, provider: { ...provider, base: o.provider.base, etaMin: o.provider.etaMin } } : o,
         ),
       }),
+    });
+  }, []);
+
+  /**
+   * Provider Mode on this phone: the test technician rejects one of the phone's own orders. Nobody
+   * else is on this phone, so the demo technician takes it instead (with real technicians the order
+   * moves to the next nearest one, see the offer check above).
+   */
+  const rejectOrderOnDevice = useCallback((id: string, technicianId: string) => {
+    dispatch({
+      type: 'account',
+      update: (a) => ({
+        ...a,
+        orders: a.orders.map((o) =>
+          o.id === id && o.status === 'confirmed' && !o.provider.id
+            ? {
+              ...o,
+              dispatch: 'simulated' as const,
+              declinedBy: [...(o.declinedBy ?? []), technicianId],
+              provider: demoTechnician(o.serviceId, o.provider.base, o.provider.etaMin, o.provider.base?.phone),
+            }
+            : o,
+        ),
+      }),
+    });
+  }, []);
+
+  /** Sends new insurance details for verification. Benefits wait until SANAD has verified them. */
+  const saveInsurance = useCallback((input: InsuranceInput) => {
+    const insurance = submitInsurance(input);
+    dispatch({ type: 'account', update: (a) => ({ ...a, user: { ...a.user, insurance } }) });
+    return insurance;
+  }, []);
+
+  /** Removes the driver's insurance from their profile. */
+  const removeInsurance = useCallback(() => {
+    dispatch({ type: 'account', update: (a) => { const { insurance: _gone, ...user } = a.user; return { ...a, user }; } });
+  }, []);
+
+  /**
+   * Demo only, on a phone without Firebase: plays SANAD's check (verified or not). In the development
+   * build only an admin can verify a policy (scripts/verify-insurance.ts); the rules refuse it from the app.
+   */
+  const reviewInsuranceOnDevice = useCallback((verified: boolean) => {
+    dispatch({
+      type: 'account',
+      update: (a) => (a.user.insurance ? { ...a, user: { ...a.user, insurance: reviewInsurance(a.user.insurance, verified) as Insurance } } : a),
     });
   }, []);
 
@@ -642,14 +705,32 @@ function useAppModel() {
       placeOrder,
       setOrderStatus,
       acceptOrderOnDevice,
+      rejectOrderOnDevice,
+      saveInsurance,
+      removeInsurance,
+      reviewInsuranceOnDevice,
       /** When on, new orders wait for Provider Mode on this phone instead of the simulation. */
       providerTestMode,
       setProviderTestMode,
       /** Technicians online right now (development build), for matching new orders. */
       onlineProviders,
     }),
-    [state, authUid, repo, catalogSource, syncError, clearSyncError, justRegistered, clearJustRegistered, skippedFirstCar, skipFirstCar, restoreSession, accountExists, signIn, register, signOut, addCar, removeCar, addAddress, updateDraft, startBooking, bookAgain, placeOrder, setOrderStatus, acceptOrderOnDevice, providerTestMode, onlineProviders],
+    [state, authUid, repo, catalogSource, syncError, clearSyncError, justRegistered, clearJustRegistered, skippedFirstCar, skipFirstCar, restoreSession, accountExists, signIn, register, signOut, addCar, removeCar, addAddress, updateDraft, startBooking, bookAgain, placeOrder, setOrderStatus, acceptOrderOnDevice, rejectOrderOnDevice, saveInsurance, removeInsurance, reviewInsuranceOnDevice, providerTestMode, onlineProviders],
   );
+}
+
+/** SANAD's demo technician, who takes a job when no real technician can (prototype simulation). */
+function demoTechnician(serviceId: ServiceId, base: Provider['base'], etaMin?: number, phone?: string): Provider {
+  return {
+    name: 'Ahmed Al-Mansouri',
+    rating: 4.9,
+    vehicle: serviceId === 'emergency' ? 'Flatbed tow truck' : 'Toyota Hilux service van',
+    vehiclePlate: serviceId === 'emergency' ? '48213' : '61570',
+    verified: false, // not a real technician, so no Verified badge
+    phone: phone ?? '+97455550123',
+    base,
+    etaMin,
+  };
 }
 
 export type AppModel = ReturnType<typeof useAppModel>;

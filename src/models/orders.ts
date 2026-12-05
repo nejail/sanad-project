@@ -81,7 +81,7 @@ export function rebookDraft(order: Order, cars: Car[]): BookingDraft {
     carId: cars.some((c) => c.id === order.carId) ? order.carId : undefined,
     address: order.address,
     schedule: { kind: 'asap' },
-    payment: order.payment,
+    payment: order.payment === 'card' ? 'card' : 'cash',
     towTo: towTo ? { id: towTo.id, name: towTo.name, coords: towTo.coords, phone: towTo.phone, distanceKm: towTo.distanceKm } : undefined,
     distanceKm: towTo?.distanceKm,
   };

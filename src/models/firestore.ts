@@ -15,6 +15,7 @@
  *   orders/{orderId}/tracking/live       TrackingDoc  (written by the provider app every few seconds)
  *   reviews/{reviewId}                   ReviewDoc
  */
+import type { Insurance, OrderInsurance } from './insurance';
 import { Address, Car, Order, OrderStatus, Provider, Quote, ServiceDefinition, ServiceId, ServiceOption, StatusChange, User } from './types';
 
 /** Stand-ins for Firestore's GeoPoint and Timestamp so the models compile without the SDK. */
@@ -43,6 +44,11 @@ export interface UserDoc {
   defaultAddressId: string | null;
   firstWashUsed: boolean;
   pushToken?: string;
+  /**
+   * Car insurance (after Version 2 testing). The driver can only send it as 'pending'; the rules
+   * keep the status an admin set while the details stay the same (scripts/verify-insurance.ts).
+   */
+  insurance?: Insurance;
 }
 
 export interface CarDoc {
@@ -102,7 +108,9 @@ export interface OrderDoc {
   address: { label: string; line: string; landmark?: string | null; location: GeoPointLike };
   schedule: { kind: 'asap' | 'later'; date: string | null; time: string | null };
   quote: Quote & { currency: 'QAR' };
-  payment: { method: 'cash' | 'card'; status: 'unpaid' | 'paid' };
+  payment: { method: 'cash' | 'card' | 'insurance'; status: 'unpaid' | 'paid' };
+  /** The verified policy used for this order, so the technician knows who pays. */
+  insurance?: OrderInsurance | null;
   promoApplied: boolean;
   towTo: { name: string; location: GeoPointLike; distanceKm: number } | null;
   photoPath: string | null; // Cloud Storage path, e.g. order-photos/{uid}/{orderId}.jpg
@@ -124,6 +132,8 @@ export interface OrderDoc {
   offeredAt?: TimestampLike | null;
   /** Technicians it was offered to before (moved on after 2 minutes or when they went offline). */
   offeredBefore?: string[];
+  /** Technicians who rejected the job; it is never offered to them again. */
+  declinedBy?: string[];
 }
 
 export interface TrackingDoc {
@@ -153,11 +163,35 @@ export function userToDoc(u: User, cars: Car[], addresses: Address[], firstWashU
     defaultCarId: cars.find((c) => c.isDefault)?.id ?? null,
     defaultAddressId: addresses.find((a) => a.isDefault)?.id ?? null,
     firstWashUsed,
+    // Left out when there is none, so profiles without insurance are stored exactly as before.
+    ...(u.insurance ? { insurance: insuranceToDoc(u.insurance) } : {}),
   };
 }
 
+/** Insurance as stored (Firestore rejects undefined, so optional fields are only added when set). */
+export function insuranceToDoc(i: Insurance): Insurance {
+  const doc: Insurance = { company: i.company, policyNumber: i.policyNumber, expiry: i.expiry, status: i.status, submittedAt: i.submittedAt };
+  if (i.reviewedAt) doc.reviewedAt = i.reviewedAt;
+  if (i.reviewNote) doc.reviewNote = i.reviewNote;
+  return doc;
+}
+
+/** Reads the stored insurance, or undefined when it is missing or not usable. */
+export function insuranceFromDoc(d: unknown): Insurance | undefined {
+  const x = d as Partial<Insurance> | null | undefined;
+  if (!x || typeof x.company !== 'string' || typeof x.policyNumber !== 'string' || typeof x.expiry !== 'string') return undefined;
+  const status = x.status === 'verified' || x.status === 'rejected' ? x.status : 'pending';
+  const out: Insurance = { company: x.company, policyNumber: x.policyNumber, expiry: x.expiry, status, submittedAt: String(x.submittedAt ?? '') };
+  if (typeof x.reviewedAt === 'string') out.reviewedAt = x.reviewedAt;
+  if (typeof x.reviewNote === 'string') out.reviewNote = x.reviewNote;
+  return out;
+}
+
 export function userFromDoc(d: UserDoc): User {
-  return { phone: fromE164(d.phone), name: d.name, createdAt: d.createdAt };
+  const user: User = { phone: fromE164(d.phone), name: d.name, createdAt: d.createdAt };
+  const insurance = insuranceFromDoc(d.insurance);
+  if (insurance) user.insurance = insurance;
+  return user;
 }
 
 export function carToDoc(c: Car): CarDoc {
@@ -192,6 +226,7 @@ export function orderToDoc(o: Order, customerId: string, providerId: string | nu
     schedule: { kind: o.schedule.kind, date: o.schedule.date ?? null, time: o.schedule.time ?? null },
     quote: { ...o.quote, currency: 'QAR' },
     payment: { method: o.payment, status: 'unpaid' },
+    insurance: o.insurance ? { company: o.insurance.company, policyNumber: o.insurance.policyNumber, benefit: o.insurance.benefit } : null,
     promoApplied: !!o.promoApplied,
     towTo: o.towTo ? { name: o.towTo.name, location: o.towTo.coords, distanceKm: o.towTo.distanceKm } : null,
     photoPath: o.photoPath ?? (o.photoUri ? `orders/${o.id}/photo.jpg` : null),
@@ -210,6 +245,7 @@ export function orderToDoc(o: Order, customerId: string, providerId: string | nu
     offeredTo: o.offeredTo ?? null,
     offeredAt: o.offeredAt ?? null,
     offeredBefore: o.offeredBefore ?? [],
+    declinedBy: o.declinedBy ?? [],
   };
 }
 
@@ -256,6 +292,7 @@ export function orderFromDoc(id: string, d: OrderDoc): Order {
     schedule: { kind: d.schedule.kind, date: d.schedule.date ?? undefined, time: d.schedule.time ?? undefined },
     quote: { lines: d.quote.lines, subtotal: d.quote.subtotal, vat: d.quote.vat, total: d.quote.total, isEstimate: d.quote.isEstimate },
     payment: d.payment.method,
+    insurance: d.insurance ? { company: d.insurance.company, policyNumber: d.insurance.policyNumber, benefit: d.insurance.benefit === 'covered' ? 'covered' : 'discount' } : undefined,
     notes: d.notes ?? undefined,
     promoApplied: d.promoApplied,
     towTo: d.towTo ? { id: d.towTo.name, name: d.towTo.name, coords: d.towTo.location, distanceKm: d.towTo.distanceKm } : undefined,
@@ -273,6 +310,7 @@ export function orderFromDoc(id: string, d: OrderDoc): Order {
     offeredTo: d.offeredTo ?? undefined,
     offeredAt: d.offeredAt ?? undefined,
     offeredBefore: d.offeredBefore?.length ? d.offeredBefore : undefined,
+    declinedBy: d.declinedBy?.length ? d.declinedBy : undefined,
   };
 }
 

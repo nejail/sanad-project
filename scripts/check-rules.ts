@@ -39,6 +39,11 @@ const o1Accepted: Data = { ...o1, providerId: 'provA', status: 'accepted', statu
 const o4Done: Data = { ...o1Accepted, status: 'done' }; // orders/o4: a job provA finished for custA
 const review = (over: Data = {}): Data => ({ orderId: 'o4', providerId: 'provA', customerId: 'custA', stars: 5, comment: 'Quick', createdAt: T0, ...over });
 const live: Data = { location: { latitude: 25.31, longitude: 51.44 }, etaMin: 6, updatedAt: T0 };
+// After the 2 December testing: users/custA with car insurance, and rejecting a job.
+const userA: Data = { phone: '+97450123456', name: 'A', createdAt: T0, defaultCarId: null, defaultAddressId: null, firstWashUsed: false };
+const policy = (over: Data = {}): Data => ({ company: 'Doha Motor Insurance', policyNumber: 'DMI-1234', expiry: '2027-06-30', status: 'pending', submittedAt: T0, ...over });
+const verified = policy({ status: 'verified', reviewedAt: T0 });
+const rejectByA: Data = { offeredTo: null, offeredAt: null, offeredBefore: ['provA'], declinedBy: ['provA'] };
 
 const CHECKS: Check[] = [
   { n: 1, what: 'open job, offered to me', method: 'get', path: 'orders/o1', uid: 'provA', before: o1, expect: 'ALLOW' },
@@ -75,6 +80,21 @@ const CHECKS: Check[] = [
   { n: 30, what: 'rating names another technician', method: 'create', path: 'reviews/o4', uid: 'custA', before: null, write: review({ providerId: 'provB' }), expect: 'DENY' },
   { n: 31, what: 'rating a job that is not done', method: 'create', path: 'reviews/o1', uid: 'custA', before: null, write: review({ orderId: 'o1' }), expect: 'DENY' },
   { n: 32, what: '6 stars', method: 'create', path: 'reviews/o4', uid: 'custA', before: null, write: review({ stars: 6 }), expect: 'DENY' },
+  // Car insurance: the driver sends it as pending; only an admin verifies it.
+  { n: 33, what: 'driver sends a policy for verification', method: 'update', path: 'users/custA', uid: 'custA', before: userA, write: { insurance: policy() }, expect: 'ALLOW' },
+  { n: 34, what: 'driver sends a policy as verified', method: 'update', path: 'users/custA', uid: 'custA', before: userA, write: { insurance: policy({ status: 'verified' }) }, expect: 'DENY' },
+  { n: 35, what: 'driver marks own pending policy verified', method: 'update', path: 'users/custA', uid: 'custA', before: { ...userA, insurance: policy() }, write: { insurance: policy({ status: 'verified' }) }, expect: 'DENY' },
+  { n: 36, what: 'driver edits the profile, verified policy kept', method: 'update', path: 'users/custA', uid: 'custA', before: { ...userA, insurance: verified }, write: { name: 'B' }, expect: 'ALLOW' },
+  { n: 37, what: 'driver sends a not-verified policy again', method: 'update', path: 'users/custA', uid: 'custA', before: { ...userA, insurance: policy({ status: 'rejected', reviewedAt: T0, reviewNote: 'Not found' }) }, write: { insurance: policy() }, expect: 'ALLOW' },
+  { n: 38, what: 'old copy turns a verified policy back to pending', method: 'update', path: 'users/custA', uid: 'custA', before: { ...userA, insurance: verified }, write: { insurance: policy() }, expect: 'DENY' },
+  { n: 39, what: 'driver changes the policy number (back to pending)', method: 'update', path: 'users/custA', uid: 'custA', before: { ...userA, insurance: verified }, write: { insurance: policy({ policyNumber: 'DMI-9999' }) }, expect: 'ALLOW' },
+  // Reject button: the technician the job is offered to passes it on.
+  { n: 40, what: 'provA rejects the job offered to them', method: 'update', path: 'orders/o1', uid: 'provA', before: o1, write: rejectByA, expect: 'ALLOW' },
+  { n: 41, what: 'provB rejects a job offered to provA', method: 'update', path: 'orders/o1', uid: 'provB', before: o1, write: { ...rejectByA, offeredBefore: ['provB'], declinedBy: ['provB'] }, expect: 'DENY' },
+  { n: 42, what: 'reject that also changes the status', method: 'update', path: 'orders/o1', uid: 'provA', before: o1, write: { ...rejectByA, status: 'cancelled' }, expect: 'DENY' },
+  { n: 43, what: 'reject without adding themselves to declinedBy', method: 'update', path: 'orders/o1', uid: 'provA', before: o1, write: { ...rejectByA, declinedBy: [] }, expect: 'DENY' },
+  { n: 44, what: 'reject an accepted job', method: 'update', path: 'orders/o1', uid: 'provA', before: o1Accepted, write: rejectByA, expect: 'DENY' },
+  { n: 45, what: 'driver clears declinedBy', method: 'update', path: 'orders/o1', uid: 'custA', before: { ...o1, declinedBy: ['provB'] }, write: { declinedBy: [] }, expect: 'DENY' },
 ];
 
 /** What get() and exists() return during a check: the console data above. */

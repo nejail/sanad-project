@@ -39,6 +39,22 @@ export default function ProviderJobsView({ navigation }: ScreenProps<'ProviderJo
     }
   };
 
+  /** Reject (added after the 2 December testing): the driver does not wait 2 minutes for this technician. */
+  const reject = (order: Order) =>
+    Alert.alert('Reject this job?', 'It goes to the next nearest technician straight away, and will not be offered to you again.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Reject',
+        style: 'destructive',
+        onPress: () => {
+          setAccepting(order.id);
+          jobs.reject(order)
+            .catch((e) => Alert.alert('Could not reject', (e as Error).message))
+            .finally(() => setAccepting(null));
+        },
+      },
+    ]);
+
   return (
     <Screen title="Provider Mode" testID="provider-mode">
       {jobs.checking ? (
@@ -85,9 +101,17 @@ export default function ProviderJobsView({ navigation }: ScreenProps<'ProviderJo
       {jobs.open.length === 0 ? <Text style={font.small}>No new requests right now.</Text> : null}
       {jobs.open.map((o) => (
         <JobCard key={o.id} order={o} onPress={() => navigation.navigate('ProviderJob', { orderId: o.id })}>
-          <PrimaryButton label="Accept Job" icon="checkmark-circle-outline" onPress={() => accept(o)} loading={accepting === o.id} testID={`accept-${o.id}`} />
+          <View style={styles.buttons}>
+            <View style={{ flex: 2 }}>
+              <PrimaryButton label="Accept Job" icon="checkmark-circle-outline" onPress={() => accept(o)} loading={accepting === o.id} testID={`accept-${o.id}`} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <PrimaryButton label="Reject" variant="secondary" onPress={() => reject(o)} disabled={accepting === o.id} testID={`reject-${o.id}`} />
+            </View>
+          </View>
         </JobCard>
       ))}
+      {jobs.open.length ? <Text style={font.small}>Can't take a job? Reject it so the driver does not wait: it goes to the next nearest technician straight away.</Text> : null}
 
       <SectionLabel>My jobs</SectionLabel>
       {jobs.mine.length === 0 ? <Text style={font.small}>Jobs you accept appear here.</Text> : null}
@@ -122,4 +146,5 @@ export function JobCard({ order, onPress, children }: { order: Order; onPress: (
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  buttons: { flexDirection: 'row', gap: 10 },
 });

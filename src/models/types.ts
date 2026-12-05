@@ -1,3 +1,5 @@
+import type { Insurance, OrderInsurance } from './insurance';
+
 export type ServiceId = 'battery' | 'fuel' | 'carwash' | 'tire' | 'oil' | 'emergency';
 
 export interface Coordinates {
@@ -9,6 +11,8 @@ export interface User {
   phone: string; // 8-digit Qatar number without +974
   name: string;
   createdAt: string;
+  /** Car insurance the driver added; benefits apply only once SANAD has verified it (see insurance.ts). */
+  insurance?: Insurance;
 }
 
 export interface Car {
@@ -123,7 +127,10 @@ export interface Order {
   address: Address;
   schedule: Schedule;
   quote: Quote;
-  payment: 'cash' | 'card';
+  /** 'insurance' when a verified policy covers the whole job, so the driver pays nothing. */
+  payment: 'cash' | 'card' | 'insurance';
+  /** The verified policy used for this order (covered in full, or a discount). */
+  insurance?: OrderInsurance;
   notes?: string;
   photoUri?: string;
   promoApplied?: boolean;
@@ -146,6 +153,7 @@ export interface Order {
   offeredTo?: string; // providers/{uid} the job is offered to right now (V2 feature 8)
   offeredAt?: string; // when it was offered to them, so it can move on after 2 minutes
   offeredBefore?: string[]; // technicians it was already offered to
+  declinedBy?: string[]; // technicians who tapped Reject; it is never offered to them again
 }
 
 export interface BookingDraft {
@@ -161,6 +169,8 @@ export interface BookingDraft {
   locationNotes?: string; // what the driver typed to help the technician find them
   schedule?: Schedule;
   payment: 'cash' | 'card';
+  /** False when the driver turned off "Use my insurance" on Review Order (on by default once verified). */
+  useInsurance?: boolean;
   promo?: string;
   providerBase?: PlaceRef & { etaMin?: number };
   towTo?: PlaceRef & { distanceKm: number };

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { MapPreview } from '../../components/MapPreview';
 import { Badge, Banner, Card, IconName, PrimaryButton, Row, Screen, SectionLabel } from '../../components/ui';
 import { nextProviderStep } from '../../models/providerJobs';
+import { paymentText } from '../../models/insurance';
 import { formatQAR } from '../../models/pricing';
 import { STATUS_LABEL } from '../../models/tracking';
 import { formatPhone } from '../../models/validation';
@@ -49,13 +50,23 @@ export default function ProviderJobView({ navigation, route }: ScreenProps<'Prov
     }
   };
 
+  /** Reject: the job goes to the next nearest technician straight away (added after the 2 December testing). */
+  const confirmReject = () =>
+    Alert.alert('Reject this job?', 'It goes to the next nearest technician straight away, and will not be offered to you again.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Reject', style: 'destructive', onPress: () => run(async () => { await jobs.reject(order); navigation.goBack(); }) },
+    ]);
+
   return (
     <Screen
       title={`Job #${order.id}`}
       right={<Badge label={STATUS_LABEL[order.status]} tone={open ? 'warn' : 'info'} />}
       footer={
         open ? (
-          <PrimaryButton label="Accept Job" icon="checkmark-circle-outline" loading={busy} onPress={() => run(() => jobs.accept(order))} testID="provider-accept" />
+          <View style={{ gap: 10 }}>
+            <PrimaryButton label="Accept Job" icon="checkmark-circle-outline" loading={busy} onPress={() => run(() => jobs.accept(order))} testID="provider-accept" />
+            <PrimaryButton label="Reject" variant="secondary" icon="close-circle-outline" disabled={busy} onPress={() => confirmReject()} testID="provider-reject" />
+          </View>
         ) : step ? (
           <PrimaryButton label={step.label} icon={step.icon as IconName} loading={busy} onPress={() => run(() => jobs.advance(order, step.next))} testID="provider-next-step" />
         ) : (
@@ -74,7 +85,13 @@ export default function ProviderJobView({ navigation, route }: ScreenProps<'Prov
         {order.towTo ? <Row label="Tow to" value={`${order.towTo.name} (${order.towTo.distanceKm} km)`} /> : null}
         <Row label="When" value={order.schedule.kind === 'later' ? `${order.schedule.date} · ${order.schedule.time}` : 'Now (ASAP)'} />
         {order.notes ? <Row label="Notes" value={order.notes} /> : null}
-        <Row label="Price" value={`${formatQAR(order.quote.total)} · ${order.payment === 'cash' ? 'Cash on service' : 'Card'}`} strong />
+        <Row label="Price" value={`${formatQAR(order.quote.total)} · ${paymentText(order)}`} strong />
+        {order.insurance ? (
+          <Row
+            label="Insurance"
+            value={`${order.insurance.company} · policy ${order.insurance.policyNumber}${order.insurance.benefit === 'covered' ? ' · collect nothing' : ''}`}
+          />
+        ) : null}
       </Card>
 
       <SectionLabel>Photo of the car</SectionLabel>

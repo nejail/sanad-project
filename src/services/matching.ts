@@ -9,6 +9,9 @@
  *
  * If the technician does not accept within 2 minutes, or goes offline, the driver's phone offers the
  * job to the next nearest one (the rules let the driver change offeredTo while providerId is null).
+ * A technician can also tap Reject (added after the 2 December testing): the order then has no
+ * offeredTo, so the driver's phone offers it to the next nearest one straight away, and never again
+ * to anyone in declinedBy.
  */
 import { Route, fetchRoute } from '../api/osm';
 import { COLLECTIONS } from '../models/firestore';
@@ -115,7 +118,7 @@ export function isWaitingForProvider(order: Order): boolean {
   return order.dispatch === 'provider' && order.status === 'confirmed' && !order.provider.id;
 }
 
-/** True when the waiting order should be offered to someone else: nobody, offline, or 2 minutes passed. */
+/** True when the waiting order should be offered to someone else: nobody (or rejected), offline, or 2 minutes passed. */
 export function needsNewOffer(order: Order, onlineIds: Set<string>, now = Date.now()): boolean {
   if (!isWaitingForProvider(order)) return false;
   if (!order.offeredTo || !onlineIds.has(order.offeredTo)) return true;
@@ -125,16 +128,30 @@ export function needsNewOffer(order: Order, onlineIds: Set<string>, now = Date.n
 /**
  * Who the job goes to next, as the fields to write on the order, or null to leave it as it is.
  * Picks the nearest technician it was not offered to yet. When everyone has had it, it starts again
- * from the nearest one other than the current technician. With nobody else online, it stays put.
+ * from the nearest one other than the current technician. Technicians who rejected it (declinedBy)
+ * are never picked again. With nobody else available, it stays put.
  */
-export function nextOffer(order: Pick<Order, 'offeredTo' | 'offeredBefore'>, ranked: RankedProvider[], now = new Date().toISOString()): DriverOrderUpdate | null {
+export function nextOffer(order: Pick<Order, 'offeredTo' | 'offeredBefore' | 'declinedBy'>, ranked: RankedProvider[], now = new Date().toISOString()): DriverOrderUpdate | null {
   const current = order.offeredTo;
+  const declined = new Set(order.declinedBy ?? []);
+  const open = ranked.filter((r) => !declined.has(r.provider.id));
   const tried = [...(order.offeredBefore ?? []), ...(current ? [current] : [])];
-  const fresh = ranked.find((r) => !tried.includes(r.provider.id));
+  const fresh = open.find((r) => !tried.includes(r.provider.id));
   if (fresh) return { offeredTo: fresh.provider.id, offeredAt: now, offeredBefore: tried };
-  const again = ranked.find((r) => r.provider.id !== current);
+  const again = open.find((r) => r.provider.id !== current);
   if (again) return { offeredTo: again.provider.id, offeredAt: now, offeredBefore: current ? [current] : [] };
   return null;
+}
+
+/** Online technicians who can still be offered this order: eligible and not among those who rejected it. */
+export function stillAvailable(providers: MatchProvider[], order: Pick<Order, 'declinedBy'>): MatchProvider[] {
+  const declined = new Set(order.declinedBy ?? []);
+  return providers.filter((p) => !declined.has(p.id));
+}
+
+/** True when every technician who could take the order has rejected it (Track Order says so). */
+export function allDeclined(order: Pick<Order, 'declinedBy' | 'offeredTo'>, eligible: MatchProvider[]): boolean {
+  return !order.offeredTo && !!order.declinedBy?.length && stillAvailable(eligible, order).length === 0;
 }
 
 /** Reads the online technicians, live (providers where isOnline is true). */
